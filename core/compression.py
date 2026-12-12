@@ -65,7 +65,7 @@ class PCACompression:
         }
 
     @staticmethod
-    def decompress(path):
+    def decompress(path, k=None):
 
         with np.load(
             path,
@@ -73,27 +73,31 @@ class PCACompression:
         ) as data:
 
             projected = data["projected"]
-            vectors = data["vectors"]
+            vectors = data["eigenvectors"] if "eigenvectors" in data.files else data["vectors"]
             mean = data["mean"]
             shape = tuple(data["shape"])
-            k = int(data["components"].item())
+            stored_k = int(data["components"].item())
 
         # Validação das dimensões
         if (
             len(shape) != 2
-            or projected.shape != (shape[0], k)
-            or vectors.shape != (shape[1], k)
+            or projected.shape != (shape[0], stored_k)
+            or vectors.shape != (shape[1], stored_k)
             or mean.size != shape[1]
         ):
             raise ValueError(
                 "Arquivo PCA inválido."
             )
 
+        if k is None:
+            k = stored_k
+        if not isinstance(k, (int, np.integer)) or not 1 <= k <= stored_k:
+            raise ValueError("Número de componentes indisponível.")
         mean = mean.reshape(1, shape[1])
 
         # Reconstrução matricial
         reconstructed = (
-            projected @ vectors.T + mean
+            projected[:, :k].astype(np.float64) @ vectors[:, :k].astype(np.float64).T + mean
         )
 
         # Conversão para pixels
