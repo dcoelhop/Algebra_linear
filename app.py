@@ -2,7 +2,9 @@
 import streamlit as st
 import numpy as np
 from PIL import Image
-from io import BytesIO
+from io import BytesIO, StringIO
+from time import perf_counter
+import csv
 
 from core.pca import PCA
 from core.metrics import ImageMetrics
@@ -77,7 +79,8 @@ pagina = st.sidebar.radio(
         "Projeção PCA",
         "Reconstrução",
         "Compressão",
-        "Descompressão"
+        "Descompressão",
+        "Análise de Resultados"
     ]
 )
 
@@ -661,6 +664,64 @@ elif pagina == "Compressão":
         file_name=f"imagem_comprimida_k{k}.npz",
         mime="application/octet-stream"
     )
+
+
+# PAGINA 10 - ANALISE DE RESULTADOS
+
+elif pagina == "Análise de Resultados":
+    st.header("Análise Comparativa de Resultados")
+    st.write("Compare a qualidade e o tamanho real do NPZ para diferentes valores de k.")
+    sugestoes = sorted({min(n, x) for x in [1, 5, 10, 25, 50, 100, k]})
+    entrada = st.text_input("Componentes a testar (separados por vírgula)",
+                            value=", ".join(map(str, sugestoes)))
+    if st.button("Executar análise", type="primary"):
+        try:
+            ks = sorted({int(x.strip()) for x in entrada.split(",")})
+            if not ks or len(ks) > 20 or any(x < 1 or x > n for x in ks):
+                raise ValueError(f"Informe até 20 valores distintos entre 1 e {n}.")
+            resultados = []
+            progresso = st.progress(0)
+            for i, ki in enumerate(ks):
+                inicio = perf_counter()
+                npz = PCACompressionWeb.compress(matriz, pca, ki)
+                tempo_c = perf_counter() - inicio
+                inicio = perf_counter()
+                dados = PCACompressionWeb.load(npz)
+                rec = PCACompressionWeb.reconstruct(dados, ki)
+                tempo_r = perf_counter() - inicio
+                met = ImageMetrics(matriz, rec)
+                resultados.append({
+                    "k": ki,
+                    "Variância (%)": float(np.sum(pca.explained_variance_ratio[:ki])*100),
+                    "MSE": met.mse(), "RMSE": met.rmse(), "PSNR (dB)": met.psnr(),
+                    "Redução teórica (%)": 100*(1-(m*ki+n*ki+n)/(m*n)),
+                    "NPZ (bytes)": len(npz),
+                    "Redução real (%)": 100*(1-len(npz)/arquivo.size),
+                    "Redução vs. bruto (%)": 100*(1-len(npz)/(m*n)),
+                    "Compressão (s)": tempo_c, "Descompressão (s)": tempo_r,
+                })
+                progresso.progress((i+1)/len(ks))
+            st.session_state["analise_pca"] = (arquivo.getvalue(), resultados)
+        except Exception as erro:
+            st.session_state.pop("analise_pca", None)
+            st.error(f"Erro na análise: {erro}")
+    salvo = st.session_state.get("analise_pca")
+    if salvo and salvo[0] == arquivo.getvalue():
+        resultados = salvo[1]
+        st.dataframe(resultados, hide_index=True)
+        candidatos = [r for r in resultados if r["Variância (%)"] >= 95 and r["Redução real (%)"] > 0]
+        if candidatos:
+            melhor = min(candidatos, key=lambda r: r["NPZ (bytes)"])
+            st.success(f"Entre os valores testados, k={melhor['k']} gera o menor NPZ com pelo menos 95% de variância e redução real positiva.")
+        else:
+            st.info("Nenhum valor testado atingiu simultaneamente 95% de variância e redução real positiva.")
+        st.caption("Métricas calculadas sobre a imagem em cinza reconstruída do NPZ. Redução real compara o NPZ com o arquivo enviado; redução teórica compara quantidades de valores. Tempos excluem o ajuste inicial do PCA e variam conforme o servidor.")
+        saida = StringIO()
+        writer = csv.DictWriter(saida, fieldnames=list(resultados[0]), delimiter=';')
+        writer.writeheader()
+        writer.writerows(resultados)
+        st.download_button("Baixar resultados CSV", saida.getvalue().encode('utf-8-sig'),
+                           file_name="resultados_pca.csv", mime="text/csv")
 
 
 # RODAPE
