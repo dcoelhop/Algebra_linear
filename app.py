@@ -153,7 +153,7 @@ arquivo = st.sidebar.file_uploader(
 
 if arquivo is None:
 
-    st.info("Carregue uma imagem para começar.")
+    st.info("Carregue uma imagem para começar. O seletor de componentes aparecerá aqui após o processamento.")
     st.stop()
 
 
@@ -186,30 +186,24 @@ autovetores = pca.eigenvectors
 
 # SELECAO DE COMPONENTES
 
-st.sidebar.divider()
+# O controle fica na área principal e mantém o valor entre páginas.
+import hashlib
+imagem_id = hashlib.sha256(arquivo.getvalue()).hexdigest()
+if st.session_state.get("pca_imagem_id") != imagem_id:
+    st.session_state["pca_imagem_id"] = imagem_id
+    st.session_state["componentes_pca"] = min(25, int(n))
 
-st.sidebar.subheader("Componentes principais")
-
-k = st.sidebar.number_input(
+st.subheader("Componentes principais")
+k = int(st.number_input(
     "Número de componentes (k)",
     min_value=1,
     max_value=int(n),
-    value=min(25, n),
-    step=1
-)
-
-k = int(k)
-
-variancia = float(
-    np.sum(
-        pca.explained_variance_ratio[:k]
-    ) * 100
-)
-
-st.sidebar.metric(
-    "Variância preservada",
-    f"{variancia:.2f}%"
-)
+    step=1,
+    key="componentes_pca"
+))
+st.caption(f"Selecione de 1 a {n} componentes.")
+variancia = float(np.sum(pca.explained_variance_ratio[:k]) * 100)
+st.metric("Variância preservada", f"{variancia:.2f}%")
 
 Vk = autovetores[:, :k]
 
