@@ -6,6 +6,7 @@ from io import BytesIO
 
 from core.pca import PCA
 from core.metrics import ImageMetrics
+from core.compression_web import PCACompressionWeb
 
 
 # CONFIGURACAO DA PAGINA
@@ -65,11 +66,6 @@ def mostrar_matriz(matriz):
 
 st.sidebar.title("Image Compression Lab")
 
-arquivo = st.sidebar.file_uploader(
-    "Carregar imagem",
-    type=["png", "jpg", "jpeg", "bmp"]
-)
-
 pagina = st.sidebar.radio(
     "Navegação",
     [
@@ -79,10 +75,76 @@ pagina = st.sidebar.radio(
         "Autovalores",
         "Autovetores",
         "Projeção PCA",
-        "Reconstrução"
+        "Reconstrução",
+        "Compressão",
+        "Descompressão"
     ]
 )
 
+# PAGINA DE DESCOMPRESSAO
+
+if pagina == "Descompressão":
+    st.header("Descompressão de Imagem")
+    st.latex(r"\hat{X}=ZV_k^T+\mu")
+
+    arquivo_npz = st.file_uploader(
+        "Selecione o arquivo comprimido", type=["npz"],
+        key="arquivo_comprimido"
+    )
+    if arquivo_npz is None:
+        st.info("Carregue um arquivo NPZ para começar.")
+        st.stop()
+
+    try:
+        dados = PCACompressionWeb.load(arquivo_npz.getvalue())
+        max_k = int(dados["projected"].shape[1])
+        m, n = map(int, dados["shape"])
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Dimensão original", f"{m} × {n}")
+        c2.metric("Componentes armazenados", max_k)
+        c3.metric("Tamanho do arquivo", PCACompressionWeb.format_size(arquivo_npz.size))
+
+        import hashlib
+        arquivo_id = hashlib.sha256(arquivo_npz.getvalue()).hexdigest()
+        k_rec = int(st.number_input(
+            "Componentes para reconstrução", min_value=1,
+            max_value=max_k, value=max_k, step=1,
+            key=f"k_descompressao_{arquivo_id}"
+        ))
+        reconstruida = PCACompressionWeb.reconstruct(dados, k_rec)
+        st.subheader("Imagem reconstruída")
+        st.image(reconstruida)
+
+        if "eigenvalues" in dados and "total_variance" in dados:
+            total = float(dados["total_variance"])
+            if np.isfinite(total) and total > 0:
+                variancia_rec = np.sum(dados["eigenvalues"][:k_rec]) / total * 100
+                st.metric("Variância preservada", f"{variancia_rec:.2f}%")
+
+        st.caption("MSE, RMSE e PSNR não estão disponíveis sem a imagem original de referência.")
+        with st.expander("Matriz projetada"):
+            mostrar_matriz(dados["projected"][:, :k_rec])
+        with st.expander("Matriz de autovetores"):
+            mostrar_matriz(dados["eigenvectors"][:, :k_rec])
+        with st.expander("Vetor de médias"):
+            mostrar_matriz(dados["mean"])
+
+        buffer = BytesIO()
+        Image.fromarray(reconstruida).save(buffer, format="PNG")
+        st.download_button(
+            "Baixar imagem reconstruída", data=buffer.getvalue(),
+            file_name=f"reconstruida_k{k_rec}.png", mime="image/png"
+        )
+    except Exception as erro:
+        st.error(f"Erro na descompressão: {erro}")
+
+    st.stop()
+
+
+arquivo = st.sidebar.file_uploader(
+    "Carregar imagem",
+    type=["png", "jpg", "jpeg", "bmp"]
+)
 
 # VALIDACAO
 
@@ -448,6 +510,156 @@ elif pagina == "Reconstrução":
         data=buffer.getvalue(),
         file_name=f"reconstruida_k{k}.png",
         mime="image/png"
+    )
+
+
+# PAGINA 8 - COMPRESSAO
+
+elif pagina == "Compressão":
+
+    st.header("Compressão de Imagem")
+
+    st.latex(r"Z=X_cV_k")
+
+    st.write(
+        "A compressão armazena somente os "
+        "componentes principais selecionados "
+        "e as informações necessárias "
+        "para reconstruir a imagem."
+    )
+
+    st.image(
+        matriz.astype(np.uint8),
+        caption="Imagem original",
+        width=400
+    )
+
+    # GERAR ARQUIVO COMPRIMIDO
+
+    conteudo_npz = PCACompressionWeb.compress(
+        matriz,
+        pca,
+        k
+    )
+
+    tamanho_original = arquivo.size
+
+    tamanho_bruto = m * n
+
+    tamanho_comprimido = len(conteudo_npz)
+
+    reducao_real = (
+        1 - tamanho_comprimido
+        / tamanho_original
+    ) * 100
+
+    reducao_bruta = (
+        1 - tamanho_comprimido
+        / tamanho_bruto
+    ) * 100
+
+    taxa = (
+        tamanho_original
+        / tamanho_comprimido
+    )
+
+    # METRICAS
+
+    st.subheader("Resultados da compressão")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric(
+        "Arquivo original",
+        PCACompressionWeb.format_size(
+            tamanho_original
+        )
+    )
+
+    c2.metric(
+        "Arquivo comprimido",
+        PCACompressionWeb.format_size(
+            tamanho_comprimido
+        )
+    )
+
+    c3.metric(
+        "Redução real",
+        f"{reducao_real:.2f}%"
+    )
+
+    c4, c5, c6 = st.columns(3)
+
+    c4.metric(
+        "Componentes utilizados",
+        k
+    )
+
+    c5.metric(
+        "Variância preservada",
+        f"{variancia:.2f}%"
+    )
+
+    c6.metric(
+        "Taxa de compressão",
+        f"{taxa:.2f}:1"
+    )
+
+    st.metric(
+        "Redução em relação aos pixels brutos",
+        f"{reducao_bruta:.2f}%"
+    )
+
+    if tamanho_comprimido < tamanho_original:
+
+        st.success(
+            "O arquivo comprimido é menor "
+            "que o arquivo original."
+        )
+
+    else:
+
+        st.warning(
+            "O arquivo comprimido não é menor "
+            "que o original. Experimente reduzir "
+            "o número de componentes."
+        )
+
+    # INFORMACOES ARMAZENADAS
+
+    st.subheader("Matrizes armazenadas")
+
+    st.dataframe(
+        {
+            "Informação": [
+                "Matriz projetada",
+                "Autovetores",
+                "Vetor de médias"
+            ],
+
+            "Dimensão": [
+                f"{m} × {k}",
+                f"{n} × {k}",
+                f"1 × {n}"
+            ],
+
+            "Quantidade de valores": [
+                m * k,
+                n * k,
+                n
+            ]
+        },
+
+        hide_index=True
+    )
+
+    # DOWNLOAD DO ARQUIVO COMPRIMIDO
+
+    st.download_button(
+        label="Baixar arquivo comprimido",
+        data=conteudo_npz,
+        file_name=f"imagem_comprimida_k{k}.npz",
+        mime="application/octet-stream"
     )
 
 
